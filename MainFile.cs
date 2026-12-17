@@ -392,57 +392,9 @@ public class Patch
 		return false;
 	}
 
-	[HarmonyPrefix]
-	[HarmonyPatch(typeof(WellLaidPlansPower), "BeforeFlushLate")]
-	private static bool BeforeFlushLate(WellLaidPlansPower __instance, PlayerChoiceContext choiceContext, Player player, ref Task __result)
-	{
-		if (!ModSettings.AutomaticRetain) return true;
-		if (player != __instance.Owner.Player) return true;
-
-		CardPile handPile = PileType.Hand.GetPile(__instance.Owner.Player);
-
-		if (handPile.Cards.Count == 0) return true;
-		else if (handPile.Cards.Count <= __instance.Amount)//if the number of remaining cards is same or lower than required amount to choose, choose them all automatically, unless they are unplayable
-		{
-			foreach (CardModel item in handPile.Cards)
-			{
-				if ((item.Type <= CardType.Power || item is FranticEscape) && !item.Keywords.Contains(CardKeyword.Retain) && !item.Keywords.Contains(CardKeyword.Ethereal))
-				{
-					item.GiveSingleTurnRetain();
-				}
-			}
-
-			__result = Task.CompletedTask;
-			return false;
-		}
-
-		CardModel first = handPile.Cards[0];
-
-		for (int th = 0; th < handPile.Cards.Count; th++)
-		{
-			if (!CardsEqual(first, handPile.Cards[th]))
-			{
-				return true;
-			}
-		}
-
-		//if all remaining cards are identical, it will retain required amount automatically
-
-		int num_to_retain = __instance.Amount;
-
-		for (int th = 0; th < handPile.Cards.Count && num_to_retain > 0; th++)
-		{
-			CardModel card = handPile.Cards[th];
-			if ((card.Type <= CardType.Power || card is FranticEscape) && !card.Keywords.Contains(CardKeyword.Retain) && !card.Keywords.Contains(CardKeyword.Ethereal))
-			{
-				card.GiveSingleTurnRetain();
-				num_to_retain--;
-			}
-		}
-
-		__result = Task.CompletedTask;
-		return false;
-	}
+	// NOTE: Current game (v0.111.1) no longer has WellLaidPlansPower.BeforeFlushLate.
+	// WellLaidPlansPower now only overrides ShouldFlush, so there is no per-card retain
+	// selection to automate here; the old patch was removed so PatchAll does not throw.
 
 	[HarmonyPatch(typeof(CardModel), nameof(CardModel.OnPlayWrapper))]
 	[HarmonyPostfix]
@@ -466,7 +418,7 @@ public class Patch
 			ModState.IgnoreCardPlay = false;
 		}
 
-		if (CombatManager.Instance.IsPlayPhase)
+		if (__instance.Owner.PlayerCombatState.Phase == PlayerTurnPhase.Play)
 		{
 			AutomaticEndTurn(__instance.Owner);
 		}
@@ -483,20 +435,20 @@ public class Patch
 	[HarmonyPostfix]
 	private static void AfterPotionDiscarded(PotionModel potion)
 	{
-		if (CombatManager.Instance.IsPlayPhase)
+		if (potion.Owner.PlayerCombatState.Phase == PlayerTurnPhase.Play)
 		{
 			AutomaticEndTurn(potion.Owner);
 		}
 	}
 
-	[HarmonyPatch(typeof(Hook), nameof(Hook.BeforePlayPhaseStart))]
+	[HarmonyPatch(typeof(Hook), nameof(Hook.AfterAutoPrePlayPhaseEntered))]
 	[HarmonyPostfix]	
-	private static void BeforePlayPhaseStart(CombatState combatState, Player player, ref Task __result)
+	private static void AfterAutoPrePlayPhaseEntered(ICombatState combatState, Player player, ref Task __result)
 	{
 		__result = BeforePlayPhaseFinished(__result, combatState, player);
 	}
 
-	private static async Task BeforePlayPhaseFinished(Task originalTask, CombatState combatState, Player player)
+	private static async Task BeforePlayPhaseFinished(Task originalTask, ICombatState combatState, Player player)
 	{
 		await originalTask;
 		if (combatState.RoundNumber > 0 && LocalContext.NetId == player.NetId)
@@ -896,7 +848,7 @@ public class Patch
 
 			int damage_from_poison = (enemy.GetPower<PoisonPower>()?.CalculateTotalDamageNextTurn() ?? 0);
 
-			if (enemy.Monster is Doormaker || enemy.GetPowerAmount<StockPower>() > 0 || enemy.GetPowerAmount<SurprisePower>() > 0 || enemy.GetPowerAmount<InfestedPower>() > 0 || enemy.GetPowerAmount<SteamEruptionPower>() > 0 || enemy.GetPowerAmount<AdaptablePower>() > 0 || damage_from_poison + damage_from_bomb < enemy.CurrentHp)
+			if (enemy.Monster?.Id.Entry == "DOOR" || enemy.GetPowerAmount<StockPower>() > 0 || enemy.GetPowerAmount<SurprisePower>() > 0 || enemy.GetPowerAmount<InfestedPower>() > 0 || enemy.GetPowerAmount<SteamEruptionPower>() > 0 || enemy.GetPowerAmount<AdaptablePower>() > 0 || damage_from_poison + damage_from_bomb < enemy.CurrentHp)
 			{
 				num_enemies_survive_this_turn++;
 				int num_enemy_damage = 0;
@@ -904,10 +856,6 @@ public class Patch
 				if (enemy.HasPower<MinionPower>())
 				{
 					num_minions_survive_this_turn++;
-				}
-				if (enemy.HasPower<ScrutinyPower>())
-				{
-					no_draw = true;
 				}
 				if (enemy.GetPowerAmount<DoomPower>() < enemy.CurrentHp)
 				{

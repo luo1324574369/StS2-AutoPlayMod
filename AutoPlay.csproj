@@ -3,7 +3,10 @@
 	
 	<PropertyGroup>
 		<TargetFramework>net9.0</TargetFramework>
-		<PlatformTarget>x64</PlatformTarget>
+		<!-- Windows keeps the original x64 target; macOS/Linux use AnyCPU so the assembly
+		     (pure IL) can load into both arm64 and x86_64 game processes. -->
+		<PlatformTarget Condition="'$(OS)' == 'Windows_NT'">x64</PlatformTarget>
+		<PlatformTarget Condition="'$(OS)' != 'Windows_NT'">AnyCPU</PlatformTarget>
 		<ImplicitUsings>enable</ImplicitUsings>
 		<Nullable>enable</Nullable>
 		
@@ -16,29 +19,37 @@
 		<AssemblyName>$(ModName)</AssemblyName>
 		<Version>$(ModVersion)</Version>
 		
-		<!-- Fallback defaults if local.props missing -->
-		<STS2GamePath Condition="'$(STS2GamePath)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Slay the Spire 2</STS2GamePath>
+		<!-- Fallback defaults if local.props missing (override any of these in local.props) -->
+		<STS2GamePath Condition="'$(STS2GamePath)' == '' and '$(OS)' == 'Windows_NT'">C:\Program Files (x86)\Steam\steamapps\common\Slay the Spire 2</STS2GamePath>
+		<STS2GamePath Condition="'$(STS2GamePath)' == '' and '$(OS)' != 'Windows_NT'">$(HOME)/Library/Application Support/Steam/steamapps/common/Slay the Spire 2</STS2GamePath>
 		<GodotExePath Condition="'$(GodotExePath)' == ''">godot</GodotExePath>
 		
-		<!-- Derived paths -->
-		<ModsOutputDir>$(STS2GamePath)\mods\$(ModName)</ModsOutputDir>
-		<GameDataDir>$(STS2GamePath)\data_sts2_windows_x86_64</GameDataDir>
+		<!-- Derived paths (set in local.props to override) -->
+		<!-- Windows: copy straight into the game's mods dir.
+		     macOS/Linux: stage into ./dist/<ModName>; do NOT write inside the .app bundle
+		     (the game's local mods dir is Contents/MacOS/mods, but adding files there
+		     breaks the bundle's code signature). Deploy to the Workshop folder instead. -->
+		<ModsOutputDir Condition="'$(ModsOutputDir)' == '' and '$(OS)' == 'Windows_NT'">$(STS2GamePath)/mods/$(ModName)</ModsOutputDir>
+		<ModsOutputDir Condition="'$(ModsOutputDir)' == '' and '$(OS)' != 'Windows_NT'">$(MSBuildProjectDirectory)/dist/$(ModName)</ModsOutputDir>
+		<GameDataDir Condition="'$(GameDataDir)' == '' and '$(OS)' == 'Windows_NT'">$(STS2GamePath)/data_sts2_windows_x86_64</GameDataDir>
+		<GameDataDir Condition="'$(GameDataDir)' == '' and '$(OS)' != 'Windows_NT' and '$(RuntimeIdentifier)' == 'osx-x64'">$(STS2GamePath)/SlayTheSpire2.app/Contents/Resources/data_sts2_macos_x86_64</GameDataDir>
+		<GameDataDir Condition="'$(GameDataDir)' == '' and '$(OS)' != 'Windows_NT'">$(STS2GamePath)/SlayTheSpire2.app/Contents/Resources/data_sts2_macos_arm64</GameDataDir>
 		<PackProject>$(ProjectDir)pack</PackProject>
 	</PropertyGroup>
 	
 	<ItemGroup>
 		<Reference Include="0Harmony">
-			<HintPath>$(GameDataDir)\0Harmony.dll</HintPath>
+			<HintPath>$(GameDataDir)/0Harmony.dll</HintPath>
 		</Reference>
 		<Reference Include="GodotSharp">
-			<HintPath>$(GameDataDir)\GodotSharp.dll</HintPath>
+			<HintPath>$(GameDataDir)/GodotSharp.dll</HintPath>
 		</Reference>
 		<Reference Include="sts2">
-			<HintPath>$(GameDataDir)\sts2.dll</HintPath>
+			<HintPath>$(GameDataDir)/sts2.dll</HintPath>
 		</Reference>
 		
 		<PackageReference Include="Alchyr.Sts2.BaseLib" Version="*" PrivateAssets="All"/>
-        <PackageReference Include="Alchyr.Sts2.ModAnalyzers" Version="*"/>
+        <!-- ModAnalyzers requires committed localization/*.json (not present in this repo); build-time only, safe to skip. -->
         <AdditionalFiles Include="AutoPlay/localization/**/*.json"/>
 	</ItemGroup>
 
@@ -68,18 +79,17 @@
     </ItemGroup>
 
     <Target Name="CopyToModsFolderOnBuild" AfterTargets="PostBuildEvent">
-        <Message Text="Copying .dll to mods folder." Importance="high"/>
-        <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(Sts2Path)/mods/$(MSBuildProjectName)/"/>
-        <Message Text="Copying BaseLib to mods folder." Importance="high"/>
-        <ItemGroup>
+        <Message Text="Copying .dll to mods folder: $(ModsOutputDir)/" Importance="high"/>
+        <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(ModsOutputDir)/"/>
+        <ItemGroup Condition="Exists('packages/alchyr.sts2.baselib')">
             <BaseLibFiles Include="packages/alchyr.sts2.baselib/**/lib/**/BaseLib.dll;packages/alchyr.sts2.baselib/**/Content/BaseLib.pck"/>
         </ItemGroup>
-        <Copy SourceFiles="@(BaseLibFiles)" DestinationFolder="$(Sts2Path)/mods/"/>
+        <Copy Condition="'@(BaseLibFiles)' != ''" SourceFiles="@(BaseLibFiles)" DestinationFolder="$(STS2GamePath)/mods/"/>
     </Target>
 
     <Target Name="GodotPublish" AfterTargets="Publish" Condition="'$(GodotPath)' != '' and Exists('$(GodotPath)') and '$(IsInnerGodotExport)' != 'true'">
         <Message Text="Exporting Godot .pck to mods folder" Importance="high"/>
-        <Exec Command="&quot;$(GodotPath)&quot; --headless --export-pack &quot;BasicExport&quot; &quot;$(Sts2Path)/mods/$(MSBuildProjectName)/$(MSBuildProjectName).pck&quot;"
+        <Exec Command="&quot;$(GodotPath)&quot; --headless --export-pack &quot;BasicExport&quot; &quot;$(ModsOutputDir)/$(MSBuildProjectName).pck&quot;"
               EnvironmentVariables="IsInnerGodotExport=true;MSBUILDDISABLENODEREUSE=1"
               ContinueOnError="WarnAndContinue"/>
     </Target>
